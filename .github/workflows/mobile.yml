@@ -1,0 +1,59 @@
+name: Publish mobile edition
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'web/daily.json'
+  workflow_dispatch:
+  schedule:
+    - cron: '7,24,49 1 * * *'
+    - cron: '35 2,5,10 * * *'
+permissions: {}
+concurrency:
+  group: mobile-edition
+  cancel-in-progress: false
+jobs:
+  edition:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      publish: ${{ steps.sync.outputs.changed == 'true' || github.event_name != 'schedule' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Read public notices
+        id: sync
+        run: node sync.mjs
+      - name: Preserve newly published notices
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add -- web/daily.json
+          git -c user.name="道法晨报" -c user.email="site-publisher@localhost.invalid" commit -m "更新赛事归档"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main
+      - name: Generate readable HTML
+        if: steps.sync.outputs.changed == 'true' || github.event_name != 'schedule'
+        run: node render.mjs
+      - uses: actions/upload-pages-artifact@v4
+        if: steps.sync.outputs.changed == 'true' || github.event_name != 'schedule'
+        with:
+          path: _output
+  deploy:
+    needs: edition
+    if: needs.edition.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.release.outputs.page_url }}
+    steps:
+      - id: release
+        uses: actions/deploy-pages@v4
+
